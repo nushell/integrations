@@ -62,7 +62,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          use nu/release.nu ['fetch release']
+          use ${{ github.workspace }}/nu/release.nu ['fetch release']
           let meta = open meta.json
           fetch release amd64 $meta.version
           let gpg_home = (mktemp --directory)
@@ -70,7 +70,7 @@ jobs:
           with-env { GNUPGHOME: $gpg_home } {
             $"Key-Type: RSA\nKey-Length: 2048\nName-Real: Nushell CI\nName-Email: ci@nushell.sh\nExpire-Date: 0\n%no-protection\n%commit\n"
               | ^gpg --batch --gen-key
-            ^gpg --armor --export-secret-keys | save -f key.gpg
+            ^gpg --batch --armor --export-secret-keys | save -f key.gpg
           }
           rm -rf $gpg_home
           mkdir dist
@@ -133,11 +133,11 @@ jobs:
       - name: Verify apk lifecycle on Alpine
         run: |
           docker run --rm --network none -v "$(pwd)/dist:/dist:ro" alpine:latest /bin/sh -eu -c '
-            apk add --allow-untrusted /dist/nushell-v1.apk
+            apk add --no-network --allow-untrusted /dist/nushell-v1.apk
             test ! -e /usr/share/debianutils/shells.d/nushell
             grep -qx /usr/bin/nu /etc/shells
             nu -c "version"
-            apk add --allow-untrusted /dist/nushell-v2.apk
+            apk add --no-network --allow-untrusted /dist/nushell-v2.apk
             [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
             apk del nushell
             ! grep -qx /usr/bin/nu /etc/shells
