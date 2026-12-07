@@ -74,6 +74,7 @@ words:
 - deinstall
 - GNUPGHOME
 - mktemp
+- nosignature
 - postinst
 - prerm
 - preun

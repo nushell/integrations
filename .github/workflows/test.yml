@@ -120,11 +120,11 @@ jobs:
       - name: Verify rpm lifecycle on Fedora
         run: |
           docker run --rm --network none -v "$(pwd)/dist:/dist:ro" fedora:latest /bin/sh -eu -c '
-            rpm -ivh /dist/nushell-v1.rpm
+            rpm -ivh --nosignature /dist/nushell-v1.rpm
             test ! -e /usr/share/debianutils/shells.d/nushell
             grep -qx /usr/bin/nu /etc/shells
             nu -c "version"
-            rpm -Uvh /dist/nushell-v2.rpm
+            rpm -Uvh --nosignature /dist/nushell-v2.rpm
             [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
             rpm -e nushell
             ! grep -qx /usr/bin/nu /etc/shells
