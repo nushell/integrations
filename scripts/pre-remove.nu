@@ -4,14 +4,23 @@
 # Description: Script to run before removing Nushell.
 
 # Remove /usr/bin/nu from /etc/shells
-def 'remove-nu-from-shells' [] {
-  let new_content = open /etc/shells
+def 'remove-nu-from-shells' [
+  shells_file: path = '/etc/shells'
+] {
+  if not ($shells_file | path exists) {
+    return
+  }
+  let kept = open --raw $shells_file
     | lines
-    | where $it !~ '/usr/bin/nu'
-    | str join "\n"
-  # Keep a new line at the end of file to prevent other packages from making mistake
-  # when modifying this file.
-  $new_content ++ "\n" | save -rf /etc/shells
+    | where ($it | str trim) != '/usr/bin/nu'
+  # Keep a trailing newline when non-empty to prevent other packages from
+  # appending onto the last line.
+  let new_content = if ($kept | is-empty) {
+    ""
+  } else {
+    ($kept | str join "\n") ++ "\n"
+  }
+  $new_content | save -rf $shells_file
 }
 
 def main [] {

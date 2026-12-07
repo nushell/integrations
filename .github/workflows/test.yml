@@ -38,6 +38,125 @@ jobs:
       - name: Test package hooks
         run: nu --no-config-file tests/package-hooks.nu --image ${{ matrix.image }}
 
+  package-lifecycle:
+    name: Test built package install/upgrade/remove
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Nushell
+        uses: hustcer/setup-nu@v3
+      - name: Test /etc/shells script logic
+        run: nu --no-config-file tests/package-shells.nu
+      - name: Install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt update
+          sudo apt install -y nfpm
+          nfpm --version
+      - name: Fetch release binaries and build packages
+        shell: nu {0}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          use nu/release.nu ['fetch release']
+          let meta = open meta.json
+          fetch release amd64 $meta.version
+          let gpg_home = (mktemp --directory)
+          chmod 700 $gpg_home
+          with-env { GNUPGHOME: $gpg_home } {
+            $"Key-Type: RSA\nKey-Length: 2048\nName-Real: Nushell CI\nName-Email: ci@nushell.sh\nExpire-Date: 0\n%no-protection\n%commit\n"
+              | ^gpg --batch --gen-key
+            ^gpg --armor --export-secret-keys | save -f key.gpg
+          }
+          rm -rf $gpg_home
+          mkdir dist
+          with-env {
+            NU_VERSION: $meta.version
+            NU_PKG_ARCH: amd64
+            SIGNING_KEY_ID: ''
+            NFPM_PASSPHRASE: ''
+          } {
+            for rev in ['1' '2'] {
+              with-env { NU_VERSION_REVISION: $rev } {
+                ^nfpm pkg --packager deb --target $'dist/nushell-v($rev).deb'
+                ^nfpm pkg --packager rpm --target $'dist/nushell-v($rev).rpm'
+                ^nfpm pkg --packager apk --target $'dist/nushell-v($rev).apk'
+                ^nfpm pkg --packager archlinux --target $'dist/nushell-v($rev).pkg.tar.zst'
+              }
+            }
+          }
+          rm -f key.gpg
+      - name: Verify deb lifecycle on Ubuntu 24.04 (debianutils shells.d trigger)
+        run: |
+          docker run --rm --network none -v "$(pwd)/dist:/dist:ro" ubuntu:24.04 /bin/sh -eu -c '
+            dpkg -i /dist/nushell-v1.deb
+            test -f /usr/share/debianutils/shells.d/nushell
+            grep -qx /usr/bin/nu /etc/shells
+            grep -qx /usr/bin/nu /var/lib/shells.state
+            nu -c "version"
+            dpkg -i /dist/nushell-v2.deb
+            [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
+            dpkg -r nushell
+            ! grep -qx /usr/bin/nu /etc/shells
+            ! grep -qx /usr/bin/nu /var/lib/shells.state
+            grep -qx /bin/sh /etc/shells
+          '
+      - name: Verify deb lifecycle on Debian Bullseye (fallback without update-shells)
+        run: |
+          docker run --rm --network none -v "$(pwd)/dist:/dist:ro" debian:bullseye /bin/sh -eu -c '
+            dpkg -i /dist/nushell-v1.deb
+            grep -qx /usr/bin/nu /etc/shells
+            nu -c "version"
+            dpkg -i /dist/nushell-v2.deb
+            [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
+            dpkg -r nushell
+            ! grep -qx /usr/bin/nu /etc/shells
+            grep -qx /bin/sh /etc/shells
+          '
+      - name: Verify rpm lifecycle on Fedora
+        run: |
+          docker run --rm --network none -v "$(pwd)/dist:/dist:ro" fedora:latest /bin/sh -eu -c '
+            rpm -ivh /dist/nushell-v1.rpm
+            test ! -e /usr/share/debianutils/shells.d/nushell
+            grep -qx /usr/bin/nu /etc/shells
+            nu -c "version"
+            rpm -Uvh /dist/nushell-v2.rpm
+            [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
+            rpm -e nushell
+            ! grep -qx /usr/bin/nu /etc/shells
+            grep -qx /bin/sh /etc/shells
+          '
+      - name: Verify apk lifecycle on Alpine
+        run: |
+          docker run --rm --network none -v "$(pwd)/dist:/dist:ro" alpine:latest /bin/sh -eu -c '
+            apk add --allow-untrusted /dist/nushell-v1.apk
+            test ! -e /usr/share/debianutils/shells.d/nushell
+            grep -qx /usr/bin/nu /etc/shells
+            nu -c "version"
+            apk add --allow-untrusted /dist/nushell-v2.apk
+            [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
+            apk del nushell
+            ! grep -qx /usr/bin/nu /etc/shells
+            grep -qx /bin/sh /etc/shells
+          '
+      - name: Verify archlinux lifecycle on Arch Linux
+        run: |
+          docker run --rm --network none -v "$(pwd)/dist:/dist:ro" archlinux:latest /bin/sh -eu -c '
+            pacman -U --noconfirm /dist/nushell-v1.pkg.tar.zst
+            test ! -e /usr/share/debianutils/shells.d/nushell
+            grep -qx /usr/bin/nu /etc/shells
+            nu -c "version"
+            pacman -U --noconfirm /dist/nushell-v2.pkg.tar.zst
+            [ "$(grep -cx /usr/bin/nu /etc/shells)" -eq 1 ]
+            pacman -R --noconfirm nushell
+            ! grep -qx /usr/bin/nu /etc/shells
+            grep -qx /bin/sh /etc/shells
+          '
+
   install-apk:
     name: Install Nu apk
     strategy:

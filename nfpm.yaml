@@ -104,17 +104,38 @@ contents:
     dst: /usr/libexec/nushell/nu_plugin_polars
   - src: ./release/nu_plugin_formats
     dst: /usr/libexec/nushell/nu_plugin_formats
+  - src: ./scripts/run-nu-hook.sh
+    dst: /usr/libexec/nushell/run-nu-hook.sh
+    file_info:
+      mode: 0755
   - src: ./scripts/post-install.nu
     dst: /usr/libexec/nushell/post-install.nu
   - src: ./scripts/pre-remove.nu
     dst: /usr/libexec/nushell/pre-remove.nu
   - src: ./release/LICENSE
     dst: /usr/share/licenses/nushell/LICENSE
+  # Register /usr/bin/nu in /etc/shells via debianutils (update-shells is run by a
+  # dpkg trigger on install/upgrade/removal) instead of editing /etc/shells directly.
+  - src: ./scripts/shells.d/nushell
+    dst: /usr/share/debianutils/shells.d/nushell
+    packager: deb
+    file_info:
+      mode: 0644
 
 # Scripts to run at specific stages. (overridable)
 scripts:
   preremove: ./scripts/pre-remove.sh
   postinstall: ./scripts/post-install.sh
+
+# Packager-specific script overrides for action semantics that differ from apk/archlinux.
+overrides:
+  deb:
+    scripts:
+      preremove: ./scripts/deb-pre-remove.sh
+      postinstall: ./scripts/deb-post-install.sh
+  rpm:
+    scripts:
+      preremove: ./scripts/rpm-pre-remove.sh
 
 # Custom configuration applied only to the Deb packager.
 deb:
