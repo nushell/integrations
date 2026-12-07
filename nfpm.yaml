@@ -104,6 +104,10 @@ contents:
     dst: /usr/libexec/nushell/nu_plugin_polars
   - src: ./release/nu_plugin_formats
     dst: /usr/libexec/nushell/nu_plugin_formats
+  - src: ./scripts/run-nu-hook.sh
+    dst: /usr/libexec/nushell/run-nu-hook.sh
+    file_info:
+      mode: 0755
   - src: ./scripts/post-install.nu
     dst: /usr/libexec/nushell/post-install.nu
   - src: ./scripts/pre-remove.nu
@@ -122,6 +126,16 @@ contents:
 scripts:
   preremove: ./scripts/pre-remove.sh
   postinstall: ./scripts/post-install.sh
+
+# Packager-specific script overrides for action semantics that differ from apk/archlinux.
+overrides:
+  deb:
+    scripts:
+      preremove: ./scripts/deb-pre-remove.sh
+      postinstall: ./scripts/deb-post-install.sh
+  rpm:
+    scripts:
+      preremove: ./scripts/rpm-pre-remove.sh
 
 # Custom configuration applied only to the Deb packager.
 deb:

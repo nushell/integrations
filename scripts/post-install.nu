@@ -31,19 +31,21 @@ def 'setup-plugins' [] {
 }
 
 # Add /usr/bin/nu to /etc/shells if it's not already there
-def 'add-shells' [] {
-  let content = open /etc/shells
-  const nu_bin = '/usr/bin/nu'
-  if ($content | str contains $nu_bin) {
+def 'add-shells' [
+  shells_file: path = '/etc/shells'
+] {
+  if not ($shells_file | path exists) {
     return
   }
-  mut $new_line = $"($nu_bin)\n"
-  # Handle edge case when the content doesn't have ending newline,
-  # blindly appending the $new_line will end up writing to the same line.
-  if not ($content | str ends-with "\n") {
-    $new_line = "\n" ++ $new_line
+  let content = open --raw $shells_file
+  const nu_bin = '/usr/bin/nu'
+  if ($content | lines | any { ($in | str trim) == $nu_bin }) {
+    return
   }
-  echo $new_line o>> /etc/shells
+  # Handle edge case when a non-empty file doesn't have an ending newline,
+  # blindly appending the $nu_bin line will end up writing to the same line.
+  let prefix = if ($content | is-empty) or ($content | str ends-with "\n") { "" } else { "\n" }
+  $"($prefix)($nu_bin)\n" | save --append $shells_file
 }
 
 def main [

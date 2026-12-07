@@ -5,7 +5,30 @@
 
 const SCRIPTS_DIR = path self ../scripts
 
+def run-container [
+  image: string
+  expanded_scripts: path
+  runner_mount: string
+  code: string
+  args: list<string>
+  label: string
+] {
+  let result = (
+    ^docker run --rm --network none --user 0
+      --volume $'($expanded_scripts):/scripts:ro'
+      --volume $runner_mount
+      $image /bin/sh -c $code ...$args
+    | complete
+  )
+  if $result.exit_code != 0 {
+    error make {msg: $'($label): ($result.stderr | str trim)'}
+  }
+}
+
 def main [--image: string = 'ubuntu:24.04', --scripts-dir: path = $SCRIPTS_DIR] {
+  let expanded_scripts = ($scripts_dir | path expand)
+  let runner_mount = $'($expanded_scripts | path join run-nu-hook.sh):/usr/libexec/nushell/run-nu-hook.sh:ro'
+
   let fixture_code = r##'
 set -eu
 scenario="$1"
@@ -77,7 +100,7 @@ fi
   # that don't ship debianutils with it; the fragment lives in the disposable container.
   let action_code = r##'
 set -eu
-hook="$1"; action="$2"; shells_d="$3"; expected="$4"
+script="$1"; target="$2"; action="$3"; shells_d="$4"; expected="$5"
 fixture=$(mktemp -d)
 mkdir "$fixture/bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$fixture" > "$fixture/bin/nu"
@@ -92,13 +115,45 @@ if [ "$shells_d" = true ]; then
 else
   rm -f /usr/share/debianutils/shells.d/nushell
 fi
-if [ -n "$action" ]; then /bin/sh "/scripts/$hook.sh" "$action"; else /bin/sh "/scripts/$hook.sh"; fi
+if [ -n "$action" ]; then /bin/sh "/scripts/$script.sh" "$action"; else /bin/sh "/scripts/$script.sh"; fi
 case "$expected" in
   skip) [ ! -e "$fixture/args" ] ;;
-  run) [ "$(cat "$fixture/args")" = "/usr/libexec/nushell/$hook.nu" ] ;;
-  plain) [ "$(cat "$fixture/args")" = "/usr/libexec/nushell/$hook.nu" ] ;;
-  skip-shells) printf '%s\n' "/usr/libexec/nushell/$hook.nu" --skip-shells | cmp - "$fixture/args" ;;
+  run) [ "$(cat "$fixture/args")" = "/usr/libexec/nushell/$target.nu" ] ;;
+  skip-shells) printf '%s\n' "/usr/libexec/nushell/$target.nu" --skip-shells | cmp - "$fixture/args" ;;
+  *) echo "unknown expected mode: $expected" >&2; exit 1 ;;
 esac
+'##
+  # Verify nFPM's Arch Linux `.INSTALL` function wrapping: sourcing post_install and
+  # pre_remove functions must run nu and return cleanly without exiting, enabling `set -e`,
+  # or mutating caller environment variables.
+  let arch_wrap_code = r##'
+set -u
+fixture=$(mktemp -d) || exit 1
+mkdir "$fixture/bin" || exit 1
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "%s/calls"\n' "$fixture" > "$fixture/bin/nu"
+chmod +x "$fixture/bin/nu" || exit 1
+export PATH="$fixture/bin:/usr/bin:/bin"
+export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/config"
+mkdir "$HOME" || exit 1
+{
+  printf 'post_install() {\n'
+  cat /scripts/post-install.sh
+  printf '\n}\npre_remove() {\n'
+  cat /scripts/pre-remove.sh
+  printf '\n}\n'
+} > "$fixture/install.sh"
+# shellcheck disable=SC1090
+. "$fixture/install.sh"
+post_install 0.117.0-1 || exit 1
+pre_remove 0.117.0-1 || exit 1
+case "$-" in
+  *e*) echo "hook leaked set -e into caller shell" >&2; exit 1 ;;
+esac
+printf 'after\n' >> "$fixture/calls"
+printf '%s\n' \
+  /usr/libexec/nushell/post-install.nu \
+  /usr/libexec/nushell/pre-remove.nu \
+  after | cmp - "$fixture/calls"
 '##
   let scenarios = [
     normal atomic-absolute atomic-relative atomic-explicit-default
@@ -108,36 +163,46 @@ esac
   ]
   for scenario in $scenarios {
     for hook in [post-install pre-remove] {
-      let result = (
-        ^docker run --rm --network none --user 0
-          --volume $'($scripts_dir | path expand):/scripts:ro'
-          $image /bin/sh -c $fixture_code fixture $scenario $hook
-        | complete
-      )
-      if $result.exit_code != 0 {
-        error make {msg: $'($scenario) / ($hook): ($result.stderr | str trim)'}
-      }
+      run-container $image $expanded_scripts $runner_mount $fixture_code [fixture $scenario $hook] $'($scenario) / ($hook)'
     }
   }
   let action_cases = [
-    # [hook, action, shells.d fragment installed, expected nu arguments]
-    [pre-remove '' false run] [pre-remove remove false run] [pre-remove purge false run]
-    [pre-remove 0 false run] [pre-remove upgrade false skip] [pre-remove failed-upgrade false skip]
-    [pre-remove deconfigure false skip] [pre-remove 1 false skip] [pre-remove 2 false skip]
-    [pre-remove remove true skip] [pre-remove '' true skip]
-    [post-install configure false plain] [post-install configure true skip-shells]
+    [script            target        action             shells_d expected];
+    # Debian/Ubuntu prerm
+    [deb-pre-remove    pre-remove    remove             false    run]
+    [deb-pre-remove    pre-remove    remove             true     skip]
+    [deb-pre-remove    pre-remove    upgrade            false    skip]
+    [deb-pre-remove    pre-remove    failed-upgrade     false    skip]
+    [deb-pre-remove    pre-remove    deconfigure        false    skip]
+    [deb-pre-remove    pre-remove    ''                 false    skip]
+    # Debian/Ubuntu postinst
+    [deb-post-install  post-install  configure          false    run]
+    [deb-post-install  post-install  configure          true     skip-shells]
+    [deb-post-install  post-install  abort-upgrade      false    skip]
+    [deb-post-install  post-install  abort-remove       false    skip]
+    [deb-post-install  post-install  abort-deconfigure  false    skip]
+    [deb-post-install  post-install  ''                 false    skip]
+    # RPM %preun
+    [rpm-pre-remove    pre-remove    '0'                false    run]
+    [rpm-pre-remove    pre-remove    '1'                false    skip]
+    [rpm-pre-remove    pre-remove    '2'                false    skip]
+    [rpm-pre-remove    pre-remove    ''                 false    skip]
+    # Alpine (.pre-deinstall) & Arch Linux (pre_remove): $1 is package version
+    [pre-remove        pre-remove    ''                 false    run]
+    [pre-remove        pre-remove    0.117.0-r1         false    run]
+    [pre-remove        pre-remove    0.117.0-1          false    run]
+    [pre-remove        pre-remove    1.0.0-1            false    run]
+    # Default post-install (RPM, Alpine, Arch Linux)
+    [post-install      post-install  '1'                false    run]
+    [post-install      post-install  0.117.0-r1         false    run]
+    [post-install      post-install  0.117.0-1          false    run]
   ]
   for c in $action_cases {
-    let result = (
-      ^docker run --rm --network none --user 0
-        --volume $'($scripts_dir | path expand):/scripts:ro'
-        $image /bin/sh -c $action_code fixture $c.0 $c.1 $c.2 $c.3
-      | complete
-    )
-    if $result.exit_code != 0 {
-      error make {msg: $'($c.0) action "($c.1)" shells.d=($c.2): ($result.stderr | str trim)'}
-    }
+    run-container $image $expanded_scripts $runner_mount $action_code [
+      fixture $c.script $c.target $c.action ($c.shells_d | into string) $c.expected
+    ] $'($c.script) action "($c.action)" shells.d=($c.shells_d)'
   }
-  let case_count = ($scenarios | length) * 2 + ($action_cases | length)
+  run-container $image $expanded_scripts $runner_mount $arch_wrap_code [] 'arch .INSTALL wrap'
+  let case_count = ($scenarios | length) * 2 + ($action_cases | length) + 1
   print $'Passed ($case_count) package hook checks on ($image)'
 }

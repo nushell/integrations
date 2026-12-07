@@ -71,5 +71,12 @@ words:
 - MSIINSTALLPERUSER
 - debianutils
 - deconfigure
+- deinstall
+- GNUPGHOME
+- mktemp
+- postinst
+- prerm
+- preun
+- shellcheck
 ignorePaths:
 - nvim/init.lua
