@@ -69,5 +69,7 @@ words:
 - Autocommands
 - LOCALAPPDATA
 - MSIINSTALLPERUSER
+- debianutils
+- deconfigure
 ignorePaths:
 - nvim/init.lua

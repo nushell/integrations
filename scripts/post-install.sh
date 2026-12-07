@@ -30,4 +30,12 @@ if [ "$HOME" = /root ] && [ "$XDG_CONFIG_HOME" = /root/.config ] &&
 fi
 mkdir -p "$XDG_CONFIG_HOME"
 
-nu /usr/libexec/nushell/post-install.nu
+# On Debian/Ubuntu /etc/shells is managed by debianutils from the fragment in
+# /usr/share/debianutils/shells.d (applied by a dpkg trigger after this hook),
+# so don't edit it directly. Older releases without update-shells fall back to
+# the nu script's own handling.
+if [ -x /usr/sbin/update-shells ] && [ -f /usr/share/debianutils/shells.d/nushell ]; then
+	nu /usr/libexec/nushell/post-install.nu --skip-shells
+else
+	nu /usr/libexec/nushell/post-install.nu
+fi

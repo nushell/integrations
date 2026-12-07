@@ -72,6 +72,34 @@ if [ "$scenario" = linked-target ] || [ "$scenario" = linked-target-xdg ]; then
   [ -L /var/roothome ]
 fi
 '##
+  # Maintainer script action handling and Debian shells.d integration.
+  # /usr/sbin/update-shells is stubbed so the shells.d path is also exercised on images
+  # that don't ship debianutils with it; the fragment lives in the disposable container.
+  let action_code = r##'
+set -eu
+hook="$1"; action="$2"; shells_d="$3"; expected="$4"
+fixture=$(mktemp -d)
+mkdir "$fixture/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/args"\n' "$fixture" > "$fixture/bin/nu"
+chmod +x "$fixture/bin/nu"
+export PATH="$fixture/bin:/usr/bin:/bin"
+export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/config"
+mkdir "$HOME"
+if [ "$shells_d" = true ]; then
+  [ -x /usr/sbin/update-shells ] || { printf '#!/bin/sh\n' > /usr/sbin/update-shells; chmod +x /usr/sbin/update-shells; }
+  mkdir -p /usr/share/debianutils/shells.d
+  echo /usr/bin/nu > /usr/share/debianutils/shells.d/nushell
+else
+  rm -f /usr/share/debianutils/shells.d/nushell
+fi
+if [ -n "$action" ]; then /bin/sh "/scripts/$hook.sh" "$action"; else /bin/sh "/scripts/$hook.sh"; fi
+case "$expected" in
+  skip) [ ! -e "$fixture/args" ] ;;
+  run) [ "$(cat "$fixture/args")" = "/usr/libexec/nushell/$hook.nu" ] ;;
+  plain) [ "$(cat "$fixture/args")" = "/usr/libexec/nushell/$hook.nu" ] ;;
+  skip-shells) printf '%s\n' "/usr/libexec/nushell/$hook.nu" --skip-shells | cmp - "$fixture/args" ;;
+esac
+'##
   let scenarios = [
     normal atomic-absolute atomic-relative atomic-explicit-default
     atomic-xdg atomic-new-xdg custom-home custom-home-xdg readonly-home-xdg
@@ -91,6 +119,25 @@ fi
       }
     }
   }
-  let case_count = ($scenarios | length) * 2
+  let action_cases = [
+    # [hook, action, shells.d fragment installed, expected nu arguments]
+    [pre-remove '' false run] [pre-remove remove false run] [pre-remove purge false run]
+    [pre-remove 0 false run] [pre-remove upgrade false skip] [pre-remove failed-upgrade false skip]
+    [pre-remove deconfigure false skip] [pre-remove 1 false skip] [pre-remove 2 false skip]
+    [pre-remove remove true skip] [pre-remove '' true skip]
+    [post-install configure false plain] [post-install configure true skip-shells]
+  ]
+  for c in $action_cases {
+    let result = (
+      ^docker run --rm --network none --user 0
+        --volume $'($scripts_dir | path expand):/scripts:ro'
+        $image /bin/sh -c $action_code fixture $c.0 $c.1 $c.2 $c.3
+      | complete
+    )
+    if $result.exit_code != 0 {
+      error make {msg: $'($c.0) action "($c.1)" shells.d=($c.2): ($result.stderr | str trim)'}
+    }
+  }
+  let case_count = ($scenarios | length) * 2 + ($action_cases | length)
   print $'Passed ($case_count) package hook checks on ($image)'
 }

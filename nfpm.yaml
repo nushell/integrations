@@ -110,6 +110,13 @@ contents:
     dst: /usr/libexec/nushell/pre-remove.nu
   - src: ./release/LICENSE
     dst: /usr/share/licenses/nushell/LICENSE
+  # Register /usr/bin/nu in /etc/shells via debianutils (update-shells is run by a
+  # dpkg trigger on install/upgrade/removal) instead of editing /etc/shells directly.
+  - src: ./scripts/shells.d/nushell
+    dst: /usr/share/debianutils/shells.d/nushell
+    packager: deb
+    file_info:
+      mode: 0644
 
 # Scripts to run at specific stages. (overridable)
 scripts:

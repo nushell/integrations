@@ -7,7 +7,7 @@
 def 'remove-nu-from-shells' [] {
   let new_content = open /etc/shells
     | lines
-    | where $it !~ '/usr/bin/nu'
+    | where ($it | str trim) != '/usr/bin/nu'
     | str join "\n"
   # Keep a new line at the end of file to prevent other packages from making mistake
   # when modifying this file.

@@ -46,7 +46,9 @@ def 'add-shells' [] {
   echo $new_line o>> /etc/shells
 }
 
-def main [] {
+def main [
+  --skip-shells  # Leave /etc/shells alone, it's managed by the package manager (e.g. debianutils shells.d)
+] {
   setup-plugins
-  add-shells
+  if not $skip_shells { add-shells }
 }
