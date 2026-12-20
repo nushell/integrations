@@ -45,7 +45,7 @@ def print_results [results: list<record<name: string, result: string>>] {
   }
 }
 
-def print_summary [results: list<record<name: string, result: string>>]: nothing -> bool {
+def print_summary [results: list<record<name: string, result: string>>]: nothing -> nothing {
   let success = $results | where ($it.result == "PASS") | length
   let failure = $results | where ($it.result == "FAIL") | length
   let count = $results | length
